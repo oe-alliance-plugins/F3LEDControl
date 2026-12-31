@@ -1,18 +1,19 @@
-# for localized messages
-from . import _
-
-from Screens.Screen import Screen
-from Plugins.Plugin import PluginDescriptor
-from Components.Console import Console
-from Components.Button import Button
-from Components.ActionMap import ActionMap
-from Components.config import config, configfile, ConfigSubsection, getConfigListEntry, ConfigSelection
-from Components.ConfigList import ConfigListScreen
-from enigma import iPlayableService, eServiceCenter, eTimer, eActionMap
-from Components.ServiceEventTracker import ServiceEventTracker
-from Screens.InfoBar import InfoBar
-import Screens.Standby
 from time import localtime, time
+
+from enigma import eActionMap, eServiceCenter, eServiceReference, eTimer, iPlayableService
+
+from Screens import Standby
+from Components.ActionMap import ActionMap
+from Components.Button import Button
+from Components.config import ConfigSelection, ConfigSubsection, config, configfile, getConfigListEntry
+from Components.ConfigList import ConfigListScreen
+from Components.Console import Console
+from Components.ServiceEventTracker import ServiceEventTracker
+from Plugins.Plugin import PluginDescriptor
+from Screens.InfoBar import InfoBar
+from Screens.Screen import Screen
+
+from . import _
 
 try:
 	from Components.SystemInfo import BoxInfo
@@ -89,25 +90,28 @@ class Channelnumber:
 			return self.text
 
 	def getchannelnr(self):
-		MYCHANSEL = InfoBar.instance.servicelist
+		# The display timer can run while a skin change rebuilds the channel list.
+		channelSelection = getattr(InfoBar.instance, "servicelist", None)
+		serviceList = getattr(channelSelection, "servicelist", None)
+		if serviceList is None:
+			return "----"
+		root = serviceList.getRoot()
+		if root is None or not root.valid():
+			return "----"
+		current = serviceList.getCurrent()
+		if current is None or not current.valid():
+			return "----"
 		serviceHandler = eServiceCenter.getInstance()
-		myRoot = MYCHANSEL.servicelist.getRoot()
-		mySSS = serviceHandler.list(myRoot)
-		SRVList = mySSS and mySSS.getContent("SN", True)
-		markersOffset = 0
-		mySrv = MYCHANSEL.servicelist.getCurrent()
-		chx = MYCHANSEL.servicelist.l.lookupService(mySrv)
-		for i in range(len(SRVList)):
-			if chx == i:
-				break
-			testlinet = SRVList[i]
-			testline = testlinet[0].split(":")
-			if testline[1] == "64":
-				markersOffset = markersOffset + 1
-		chx = (chx - markersOffset) + 1
-		rx = MYCHANSEL.getBouquetNumOffset(myRoot)
-		self.text = str(chx + rx)
-		return self.text
+		serviceIterator = serviceHandler and serviceHandler.list(root)
+		services = serviceIterator and serviceIterator.getContent("R", True)
+		if not services:
+			return "----"
+		index = serviceList.l.lookupService(current)
+		if not 0 <= index < len(services):
+			return "----"
+		# Numbered markers still occupy a channel number.
+		markers = sum(1 for x in services[:index] if x.flags == eServiceReference.isMarker)
+		return str(index - markers + 1 + channelSelection.getBouquetNumOffset(root))
 
 	def show(self):
 		if config.plugins.SEG.showClock.value == 'True' or config.plugins.SEG.showClock.value == 'True_All' or config.plugins.SEG.showClock.value == 'True_Switch':
@@ -128,8 +132,8 @@ class Channelnumber:
 			display_write("....")
 
 	def showclock(self):
-		standby_mode = Screens.Standby.inStandby
-		if (config.plugins.SEG.showClock.value == 'True' or config.plugins.SEG.showClock.value == 'False' or config.plugins.SEG.showClock.value == 'True_Switch') and not Screens.Standby.inStandby:
+		standbyMode = Standby.inStandby
+		if config.plugins.SEG.showClock.value in ("True", "False", "True_Switch") and not standbyMode:
 			if config.plugins.SEG.showClock.value == 'True_Switch':
 				if time() >= self.begin:
 					self.endkeypress = False
@@ -146,11 +150,11 @@ class Channelnumber:
 			return
 		else:
 			update_time = 1000
-			if not standby_mode and self.dvb_service == "video":
+			if not standbyMode and self.dvb_service == "video":
 				update_time = 15000
 			self.TimerText.start(update_time, True)
 
-		if standby_mode or config.plugins.SEG.showClock.value == 'True_All':
+		if standbyMode or config.plugins.SEG.showClock.value == 'True_All':
 			self.show()
 
 	def keyPressed(self, key, tag):
@@ -167,8 +171,7 @@ def leaveStandby():
 
 
 def standbyCounterChanged(configElement):
-	from Screens.Standby import inStandby
-	inStandby.onClose.append(leaveStandby)
+	Standby.inStandby.onClose.append(leaveStandby)
 	if config.plugins.SEG.showClock.value == 'Off':
 		display_write("....")
 
